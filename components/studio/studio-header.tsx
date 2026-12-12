@@ -120,7 +120,9 @@ export function StudioHeader({
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Start from a template</DialogTitle>
-            <DialogDescription>Replaces your current scenes. Export first if you want to keep them.</DialogDescription>
+            <DialogDescription>
+              Templates are editable starting points, not fixed scripts. After choosing one, select any scene to change its text and narration, or edit the main banner in Project settings. Choosing a template replaces the current scenes; export first if you want to keep them.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2 sm:grid-cols-2">
             {[{ id: 'sample', name: 'Football predictions', description: 'The sample project with a VS comparison', build: defaultProject }, ...TEMPLATES].map((t) => (

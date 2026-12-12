@@ -60,6 +60,7 @@ export function SliderField({
   max,
   step,
   format,
+  hint,
 }: {
   label: string
   value: number
@@ -68,7 +69,9 @@ export function SliderField({
   max: number
   step: number
   format?: (v: number) => string
+  hint?: ReactNode
 }) {
+  const hintId = useId()
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between text-sm">
@@ -81,8 +84,10 @@ export function SliderField({
         max={max}
         step={step}
         aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
         onValueChange={(v) => onChange(Array.isArray(v) ? v[0] : (v as number))}
       />
+      {hint && <p id={hintId} className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
     </div>
   )
 }
