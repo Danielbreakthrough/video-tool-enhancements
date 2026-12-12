@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""
+Whiteboard Studio API (Flask). The web app lives in the Next.js frontend.
+
+    pip install -r requirements.txt
+    python app.py            # API on http://localhost:5000
+
+Env vars:
+    APP_PASSWORD      require this password on every API call (strongly recommended when hosted)
+    ALLOWED_ORIGINS   comma separated list of frontend origins allowed by CORS (default: *)
+    PORT              port to listen on (default 5000)
+"""
+import hmac
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_file
+
+BASE = Path(__file__).parent.resolve()
+JOBS_DIR = BASE / "jobs"
+JOBS_DIR.mkdir(exist_ok=True)
+sys.path.insert(0, str(BASE))
+from make_video import TRANSITIONS, THEMES  # noqa: E402
+
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".ogg"}
+SCENE_TYPES = {"title", "lines", "story", "quote", "compare", "image", "sketch", "outro"}
+MODES = {"together", "then"}
+ASPECTS = {"16:9", "9:16", "1:1"}
+QUALITIES = {"draft", "720p", "1080p"}
+BANNER_STYLES = {"ribbon", "tag", "marker"}
+MAX_SCENES = 60
+MAX_TEXT = 4000
+JOB_TTL_SECONDS = 24 * 3600
+RENDER_TIMEOUT = 45 * 60
+OUTPUTS = {"video": ("out.mp4", "video/mp4"), "srt": ("out.srt", "application/x-subrip"),
+           "thumb": ("out_thumb.jpg", "image/jpeg")}
+
+app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
+
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+RENDER_SLOT = threading.Semaphore(1)
+QUEUE = []
+
+
+# ---------- CORS & auth ----------
+def allowed_origin(origin):
+    conf = os.environ.get("ALLOWED_ORIGINS", "*").strip()
+    if conf == "*":
+        return "*"
+    allowed = {o.strip().rstrip("/") for o in conf.split(",") if o.strip()}
+    return origin if origin and origin.rstrip("/") in allowed else None
+
+
+@app.before_request
+def preflight():
+    if request.method == "OPTIONS":
+        return app.make_default_options_response()
+
+
+@app.after_request
+def cors(resp):
+    origin = allowed_origin(request.headers.get("Origin"))
+    if origin:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Password"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+def check_password():
+    pw = os.environ.get("APP_PASSWORD")
+    if not pw:
+        return
+    given = request.headers.get("X-Password") or request.args.get("pw") or ""
+    if not hmac.compare_digest(given.encode(), pw.encode()):
+        abort(401)
+
+
+@app.errorhandler(401)
+def unauthorized(_):
+    return jsonify(error="Wrong or missing password"), 401
+
+
+@app.errorhandler(413)
+def too_large(_):
+    return jsonify(error="Upload too large (max 200 MB in total)"), 413
+
+
+# ---------- helpers ----------
+def clean_old_jobs():
+    now = time.time()
+    for d in JOBS_DIR.iterdir():
+        if d.is_dir() and now - d.stat().st_mtime > JOB_TTL_SECONDS:
+            shutil.rmtree(d, ignore_errors=True)
+            with JOBS_LOCK:
+                JOBS.pop(d.name, None)
+
+
+def save_upload(fs, folder: Path, allowed: set, prefix: str):
+    ext = Path(fs.filename or "").suffix.lower()
+    if ext not in allowed:
+        raise ValueError(f"File type {ext or '(none)'} is not allowed")
+    name = f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
+    fs.save(folder / name)
+    return name
+
+
+def num(v, lo, hi, default):
+    try:
+        return max(lo, min(hi, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def text_lines(v, limit=30):
+    if isinstance(v, list):
+        v = "\n".join(str(x) for x in v)
+    return [ln.strip()[:200] for ln in str(v or "").splitlines() if ln.strip()][:limit]
+
+
+def build_script(project: dict, files, folder: Path):
+    scenes_in = project.get("scenes") or []
+    if not isinstance(scenes_in, list) or not scenes_in:
+        raise ValueError("Add at least one scene")
+    if len(scenes_in) > MAX_SCENES:
+        raise ValueError(f"Too many scenes (max {MAX_SCENES})")
+    theme = project.get("theme", "whiteboard")
+    if theme not in THEMES:
+        raise ValueError("Unknown theme")
+    default_trans = project.get("transition", "auto")
+    if default_trans != "auto" and default_trans not in TRANSITIONS:
+        raise ValueError("Unknown transition")
+    scenes = []
+    for i, sc in enumerate(scenes_in, 1):
+        kind = sc.get("type", "lines")
+        if kind not in SCENE_TYPES:
+            raise ValueError(f"Scene {i}: unknown type")
+        out = {"type": kind}
+        text = str(sc.get("text") or "").strip()[:MAX_TEXT]
+        lines = text_lines(sc.get("lines"))
+        if kind in ("story", "quote") and not text:
+            raise ValueError(f"Scene {i}: write the text")
+        if kind == "lines" and not lines:
+            raise ValueError(f"Scene {i}: add at least one line of text")
+        if kind == "title" and not (text or lines):
+            raise ValueError(f"Scene {i}: write a title")
+        if kind == "compare" and not (lines and text_lines(sc.get("right"))):
+            raise ValueError(f"Scene {i}: fill in both columns")
+        if text:
+            out["text"] = text
+        out["lines"] = lines
+        if kind == "compare":
+            out["right"] = text_lines(sc.get("right"))
+        if kind == "quote":
+            out["author"] = str(sc.get("author") or "").strip()[:80]
+        for key, limit in (("title", 60), ("say", MAX_TEXT)):
+            val = str(sc.get(key) or "").strip()[:limit]
+            if val:
+                out[key] = val
+        if sc.get("mode") in MODES:
+            out["mode"] = sc["mode"]
+        if sc.get("transition") in TRANSITIONS:
+            out["transition"] = sc["transition"]
+        if sc.get("align") in ("left", "center"):
+            out["align"] = sc["align"]
+        out["hold"] = num(sc.get("hold"), 0, 20, 0)
+        out["thumbnail"] = bool(sc.get("thumbnail"))
+        if kind in ("image", "sketch"):
+            key = str(sc.get("imageKey") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", key):
+                raise ValueError(f"Scene {i}: bad image key")
+            fs = files.get(f"img_{key}")
+            if fs is None or not fs.filename:
+                raise ValueError(f"Scene {i}: upload a picture")
+            try:
+                out["image"] = save_upload(fs, folder, IMAGE_EXT, f"scene{i}")
+            except ValueError as e:
+                raise ValueError(f"Scene {i}: {e}") from e
+        scenes.append(out)
+
+    rate = int(num(project.get("rate"), -50, 50, 0))
+    pitch = int(num(project.get("pitch"), -30, 30, 0))
+    script = {
+        "banner": str(project.get("banner") or "").strip()[:80],
+        "banner_style": project.get("bannerStyle") if project.get("bannerStyle") in BANNER_STYLES else "ribbon",
+        "theme": theme,
+        "aspect": project.get("aspect") if project.get("aspect") in ASPECTS else "16:9",
+        "quality": project.get("quality") if project.get("quality") in QUALITIES else "720p",
+        "mode": project.get("mode") if project.get("mode") in MODES else "then",
+        "hand": bool(project.get("hand", THEMES[theme]["hand"])),
+        "transition": default_trans,
+        "transition_secs": num(project.get("transitionSecs"), 0.3, 2.5, 1.0),
+        "draw_speed": num(project.get("drawSpeed"), 0.3, 3, 1.0),
+        "voice": re.sub(r"[^A-Za-z0-9-]", "", str(project.get("voice") or "")) or "en-US-GuyNeural",
+        "rate": f"{rate:+d}%",
+        "pitch": f"{pitch:+d}Hz",
+        "music_volume": num(project.get("musicVolume"), 0, 1, 0.15),
+        "duck": bool(project.get("duck", True)),
+        "sfx": bool(project.get("sfx")),
+        "sfx_volume": num(project.get("sfxVolume"), 0, 1.5, 0.5),
+        "captions": bool(project.get("captions")),
+        "progress_bar": bool(project.get("progressBar")),
+        "handle": str(project.get("handle") or "").strip()[:40],
+        "watermark_opacity": num(project.get("watermarkOpacity"), 0.1, 1, 0.8),
+        "scenes": scenes,
+    }
+    for field, prefix, allowed in (("music", "music", AUDIO_EXT), ("logo", "logo", IMAGE_EXT), ("hand", "hand", IMAGE_EXT)):
+        fs = files.get(field)
+        if fs and fs.filename:
+            script["hand_image" if field == "hand" else field] = save_upload(fs, folder, allowed, prefix)
+    return script
+
+
+def queue_message(job_id):
+    with JOBS_LOCK:
+        if job_id in QUEUE:
+            pos = QUEUE.index(job_id)
+            return f"Waiting in line ({pos} ahead)" if pos else "Starting"
+    return None
+
+
+def run_job(job_id, folder, no_voice):
+    job = JOBS[job_id]
+    with RENDER_SLOT:
+        with JOBS_LOCK:
+            if job_id in QUEUE:
+                QUEUE.remove(job_id)
+        if job.get("status") == "cancelled":
+            return
+        job.update(status="running", progress=2, message="Laying out boards", started=time.time())
+        out = folder / "out.mp4"
+        cmd = [sys.executable, str(BASE / "make_video.py"), str(folder / "script.json"), "-o", str(out)]
+        if no_voice:
+            cmd.append("--no-voice")
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(folder), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, bufsize=1)
+            job["_proc"] = proc
+            killer = threading.Timer(RENDER_TIMEOUT, proc.kill)
+            killer.start()
+            tail, warnings = [], []
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                if not line.startswith("FRAME"):
+                    tail = (tail + [line])[-20:]
+                if line.startswith("WARN "):
+                    warnings.append(line[5:])
+                    job["warnings"] = warnings
+                m = re.match(r"STAGE audio (\d+)/(\d+)", line)
+                if m:
+                    a, n = int(m.group(1)), int(m.group(2))
+                    job.update(progress=4 + 18 * a / n, message="Recording the voice")
+                m = re.match(r"PROGRESS (\d+)/(\d+)", line)
+                if m:
+                    job.update(message=f"Drawing board {m.group(1)} of {m.group(2)}")
+                m = re.match(r"FRAME (\d+)/(\d+)", line)
+                if m:
+                    a, n = int(m.group(1)), int(m.group(2))
+                    job["progress"] = round(24 + 74 * a / max(n, 1), 1)
+            proc.wait()
+            killer.cancel()
+            if job.get("status") == "cancelled":
+                return
+            if proc.returncode == 0 and out.exists():
+                report = {}
+                rp = folder / "out_report.json"
+                if rp.exists():
+                    report = json.loads(rp.read_text(encoding="utf-8"))
+                job.update(status="done", progress=100, message="Done", report=report,
+                           files=[k for k, (n, _) in OUTPUTS.items() if (folder / n).exists()],
+                           elapsed=round(time.time() - job["started"], 1))
+            else:
+                job.update(status="error", message="Render failed", log="\n".join(tail))
+        except Exception as e:  # noqa: BLE001
+            job.update(status="error", message=f"Render failed: {e}")
+        finally:
+            job.pop("_proc", None)
+
+
+def public(job):
+    return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+# ---------- routes ----------
+@app.get("/")
+def index():
+    return jsonify(name="Whiteboard Studio API", ok=True)
+
+
+@app.get("/api/health")
+def health():
+    return jsonify(ok=True, ffmpeg=bool(shutil.which("ffmpeg")), fonts=len(list((BASE / "fonts").glob("*.ttf"))),
+                   passwordRequired=bool(os.environ.get("APP_PASSWORD")), busy=len(QUEUE),
+                   transitions=TRANSITIONS, themes=list(THEMES))
+
+
+@app.get("/api/config")
+def config():
+    return jsonify(passwordRequired=bool(os.environ.get("APP_PASSWORD")))
+
+
+@app.post("/api/auth")
+def auth():
+    check_password()
+    return jsonify(ok=True)
+
+
+@app.post("/api/generate")
+def generate():
+    check_password()
+    clean_old_jobs()
+    try:
+        project = json.loads(request.form.get("project", "{}"))
+    except json.JSONDecodeError:
+        return jsonify(error="Bad project data"), 400
+    job_id = uuid.uuid4().hex[:12]
+    folder = JOBS_DIR / job_id
+    folder.mkdir()
+    try:
+        script = build_script(project, request.files, folder)
+        (folder / "script.json").write_text(json.dumps(script, indent=2), encoding="utf-8")
+    except ValueError as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        return jsonify(error=str(e)), 400
+    with JOBS_LOCK:
+        JOBS[job_id] = dict(id=job_id, status="queued", progress=0, message="Waiting in line", log="", warnings=[],
+                            created=time.time(), title=script["banner"] or "Untitled video")
+        QUEUE.append(job_id)
+    threading.Thread(target=run_job, args=(job_id, folder, bool(project.get("noVoice"))), daemon=True).start()
+    return jsonify(id=job_id)
+
+
+@app.get("/api/jobs/<job_id>")
+def job_status(job_id):
+    check_password()
+    job = JOBS.get(job_id)
+    if job is None:
+        return jsonify(error="Unknown job (it may have expired or the server restarted)"), 404
+    data = public(job)
+    if job["status"] == "queued":
+        data["message"] = queue_message(job_id) or data["message"]
+    return jsonify(data)
+
+
+@app.post("/api/jobs/<job_id>/cancel")
+def job_cancel(job_id):
+    check_password()
+    job = JOBS.get(job_id)
+    if job is None:
+        return jsonify(error="Unknown job"), 404
+    if job["status"] in ("queued", "running"):
+        job.update(status="cancelled", message="Cancelled")
+        with JOBS_LOCK:
+            if job_id in QUEUE:
+                QUEUE.remove(job_id)
+        proc = job.get("_proc")
+        if proc:
+            proc.kill()
+    return jsonify(public(job))
+
+
+@app.get("/api/jobs/<job_id>/<kind>")
+def job_file(job_id, kind):
+    check_password()
+    if not re.fullmatch(r"[a-f0-9]{12}", job_id) or kind not in OUTPUTS:
+        abort(404)
+    name, mime = OUTPUTS[kind]
+    path = JOBS_DIR / job_id / name
+    if not path.exists():
+        abort(404)
+    ext = Path(name).suffix
+    return send_file(path, mimetype=mime, conditional=True, as_attachment=request.args.get("download") == "1",
+                     download_name=f"whiteboard-video{'' if kind == 'video' else '-' + kind}{ext}")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, threaded=True)
