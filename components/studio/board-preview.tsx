@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { cleanLine, splitLines } from '@/lib/studio-estimate'
+import { cleanLine, estimateBoards, splitLines } from '@/lib/studio-estimate'
 import { THEMES, TRANSITIONS, type Project, type Scene, type Transition } from '@/lib/studio-types'
 
 function LineText({ raw, theme }: { raw: string; theme: (typeof THEMES)['whiteboard'] }) {
@@ -38,17 +38,17 @@ function Board({ project, scene, imageUrl, index }: { project: Project; scene: S
 
   return (
     <div
-      className="absolute inset-0 overflow-hidden font-hand"
+      className="wb-board-surface absolute inset-0 overflow-hidden font-hand"
       style={{ background: `linear-gradient(${t.bgTop}, ${t.bgBot})`, fontSize: vertical ? '5.2cqw' : '3.4cqw' }}
     >
       {scene.type === 'image' && imageUrl && (
         <img src={imageUrl || '/placeholder.svg'} alt="" className="wb-kenburns absolute inset-0 size-full object-cover" />
       )}
       {banner && (
-        <div className="relative z-10 flex justify-center pt-[3%]">
+        <div className="wb-pop relative z-10 flex justify-center pt-[3%]">
           {project.bannerStyle === 'ribbon' && (
             <div
-              className="w-full border-b-[0.25em] py-[0.25em] text-center text-[1.5em] font-bold tracking-wide"
+              className="wb-banner-copy w-full border-b-[0.25em] py-[0.25em] text-center text-[1.5em] font-bold tracking-wide"
               style={{ background: t.bannerBg, color: t.bannerFg, borderColor: t.accent }}
             >
               {banner}
@@ -60,12 +60,12 @@ function Board({ project, scene, imageUrl, index }: { project: Project; scene: S
               style={{ background: t.bannerBg, color: t.bannerFg }}
             >
               <span className="size-[0.35em] rounded-full" style={{ background: t.accent }} />
-              {banner}
+              <span className="wb-banner-copy">{banner}</span>
             </div>
           )}
           {project.bannerStyle === 'marker' && (
             <div
-              className="-rotate-1 px-[1em] py-[0.15em] text-[1.5em] font-bold"
+              className="wb-banner-copy -rotate-1 px-[1em] py-[0.15em] text-[1.5em] font-bold"
               style={{ background: t.highlight, color: '#1e1e1e', borderBottom: `0.18em solid ${t.accent}` }}
             >
               {banner}
@@ -210,7 +210,9 @@ interface Props {
 export function BoardPreview({ project, scene, prevScene, index, imageUrls }: Props) {
   const [playKey, setPlayKey] = useState(0)
   const [playing, setPlaying] = useState(false)
+  const previousSceneId = useRef<string | null>(null)
   const aspect = project.aspect === '9:16' ? '9 / 16' : project.aspect === '1:1' ? '1 / 1' : '16 / 9'
+  const boardCount = estimateBoards(project, scene)
 
   const transition: Transition = useMemo(() => {
     if (scene.transition) return scene.transition
@@ -218,6 +220,14 @@ export function BoardPreview({ project, scene, prevScene, index, imageUrls }: Pr
     const order: Transition[] = ['ink', 'page', 'iris', 'erase', 'blinds', 'zoom', 'split', 'flip', 'dissolve', 'slide']
     return order[Math.max(0, index - 1) % order.length]
   }, [scene.transition, project.transition, index])
+
+  useEffect(() => {
+    const previousId = previousSceneId.current
+    previousSceneId.current = scene.id
+    if (!previousId || previousId === scene.id) return
+    setPlayKey((key) => key + 1)
+    setPlaying(true)
+  }, [scene.id])
 
   useEffect(() => {
     if (!playing) return
@@ -232,7 +242,8 @@ export function BoardPreview({ project, scene, prevScene, index, imageUrls }: Pr
 
   const style = { aspectRatio: aspect, '--wb-dur': `${project.transitionSecs}s` } as CSSProperties
   const img = scene.imageKey ? imageUrls[scene.imageKey] : undefined
-  const prevImg = prevScene?.imageKey ? imageUrls[prevScene.imageKey] : undefined
+  const previousScene = project.scenes.find((candidate) => candidate.id === previousSceneId.current) ?? prevScene
+  const prevImg = previousScene?.imageKey ? imageUrls[previousScene.imageKey] : undefined
 
   return (
     <div className="flex flex-col gap-3">
@@ -240,10 +251,15 @@ export function BoardPreview({ project, scene, prevScene, index, imageUrls }: Pr
         className={`relative mx-auto w-full overflow-hidden rounded-xl border-[6px] border-board-frame bg-card shadow-xl [container-type:inline-size] ${project.aspect === '9:16' ? 'max-w-xs' : project.aspect === '1:1' ? 'max-w-md' : ''}`}
         style={style}
       >
-        {playing && prevScene && (
-          <Board project={project} scene={prevScene} imageUrl={prevImg} index={index - 1} />
+        {playing && previousScene && (
+          <Board
+            project={project}
+            scene={previousScene}
+            imageUrl={prevImg}
+            index={Math.max(0, project.scenes.findIndex((candidate) => candidate.id === previousScene.id))}
+          />
         )}
-        <div key={playKey} className={`absolute inset-0 ${playing ? `wb-t-${transition}` : ''}`}>
+        <div key={`${playKey}-${scene.id}`} className={`absolute inset-0 ${playing ? `wb-t-${transition}` : ''}`}>
           <Board project={project} scene={scene} imageUrl={img} index={index} />
         </div>
       </div>
@@ -252,6 +268,11 @@ export function BoardPreview({ project, scene, prevScene, index, imageUrls }: Pr
           {index === 0 ? 'Opening board' : 'Enters with '}
           {index > 0 && <span className="font-medium text-foreground">{transition}</span>}
           {' · preview is approximate'}
+          {boardCount > 1 && (
+            <span className="ml-2 inline-flex items-center rounded-full border border-marker/30 bg-marker/5 px-2 py-0.5 font-medium text-marker" role="status">
+              {`Auto-continues across ${boardCount} boards`}
+            </span>
+          )}
         </p>
         <Button variant="outline" size="sm" onClick={play} disabled={index === 0}>
           <Play aria-hidden />

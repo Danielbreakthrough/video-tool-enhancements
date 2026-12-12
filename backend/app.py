@@ -81,9 +81,15 @@ def cors(resp):
     return resp
 
 
+def password_required():
+    return bool(os.environ.get("APP_PASSWORD")) or os.environ.get("REQUIRE_APP_PASSWORD", "").strip().lower() in {"1", "true", "yes"}
+
+
 def check_password():
     pw = os.environ.get("APP_PASSWORD")
     if not pw:
+        if password_required():
+            abort(503)
         return
     given = request.headers.get("X-Password") or request.args.get("pw") or ""
     if not hmac.compare_digest(given.encode(), pw.encode()):
@@ -93,6 +99,11 @@ def check_password():
 @app.errorhandler(401)
 def unauthorized(_):
     return jsonify(error="Wrong or missing password"), 401
+
+
+@app.errorhandler(503)
+def missing_password(_):
+    return jsonify(error="APP_PASSWORD must be configured before the Render API can accept requests"), 503
 
 
 @app.errorhandler(413)
@@ -306,7 +317,7 @@ def index():
 @app.get("/api/health")
 def health():
     return jsonify(ok=True, ffmpeg=bool(shutil.which("ffmpeg")), fonts=len(list((BASE / "fonts").glob("*.ttf"))),
-                   passwordRequired=bool(os.environ.get("APP_PASSWORD")), busy=len(QUEUE),
+                   passwordRequired=password_required(), passwordConfigured=bool(os.environ.get("APP_PASSWORD")), busy=len(QUEUE),
                    transitions=TRANSITIONS, themes=list(THEMES))
 
 

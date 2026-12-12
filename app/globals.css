@@ -74,6 +74,22 @@
 }
 
 /* ---------- board preview animations ---------- */
+.wb-banner-copy {
+  max-width: 92%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.wb-board-surface::before {
+  position: absolute;
+  z-index: 1;
+  inset: 2.2%;
+  border: 1px solid rgb(24 26 32 / 0.08);
+  border-radius: 0.55rem;
+  content: '';
+  pointer-events: none;
+}
+
 @property --wb-p {
   syntax: '<percentage>';
   inherits: false;

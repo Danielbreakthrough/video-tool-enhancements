@@ -91,7 +91,7 @@ export function sceneNotices(p: Project, s: Scene, hasImage: boolean): Notice[] 
 
 export function projectNotices(p: Project, missingImages: number): Notice[] {
   const out: Notice[] = []
-  if (p.banner.length > 40) out.push({ severity: 'warn', message: 'Main banner is longer than 40 characters and will be squeezed.' })
+  if (p.banner.trim().length > 40) out.push({ severity: 'warn', message: 'Main banner is long. It will wrap onto multiple lines so it stays readable on the board.' })
   if (p.scenes.length < 3) out.push({ severity: 'info', message: 'YouTube needs at least 3 chapters to show timestamps.' })
   if (missingImages) out.push({ severity: 'error', message: `${missingImages} picture scene${missingImages > 1 ? 's need' : ' needs'} an image.` })
   if (p.aspect === '9:16' && estimateSeconds(p) > 60)

@@ -214,15 +214,50 @@ def fit_font(text, start, minimum, maxw, kind="hand"):
     return f, size
 
 
+def wrap_banner(text, f, max_width):
+    lines, line = [], ""
+    for word in text.split():
+        if text_w(word, f) > max_width:
+            if line:
+                lines.append(line)
+                line = ""
+            fragment = ""
+            for char in word:
+                if fragment and text_w(fragment + char, f) > max_width:
+                    lines.append(fragment)
+                    fragment = char
+                else:
+                    fragment += char
+            line = fragment
+        elif line and text_w(f"{line} {word}", f) > max_width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    if line:
+        lines.append(line)
+    return lines or [""]
+
+
 def make_banner(text, th, style):
-    bh = px(92)
-    f, size = fit_font(text, px(58), px(24), W - px(120))
-    if text_w(text, f) > W - px(120):
-        warn("Main banner text is too long, it was squeezed. Keep it under ~40 characters.")
-    tw = int(text_w(text, f))
+    max_width = W - px(120)
+    size = px(58)
+    f = font(size)
+    lines = wrap_banner(text, f, max_width)
+    while (len(lines) > 2 or max(text_w(line, f) for line in lines) > max_width) and size > px(24):
+        size -= 2
+        f = font(size)
+        lines = wrap_banner(text, f, max_width)
+    if len(lines) > 1:
+        warn(f"Main banner wrapped onto {len(lines)} lines to keep it readable.")
+    text_block = "\n".join(lines)
+    tw = int(max(text_w(line, f) for line in lines))
+    bh = px(92 + max(0, len(lines) - 1) * 30)
     img = Image.new("RGBA", (W, bh + px(12)), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    ty = (bh - size * 1.22) / 2
+    def draw_text(fill, x=W / 2):
+        d.multiline_text((x, bh / 2), text_block, font=f, fill=fill, anchor="mm", align="center", spacing=px(2))
+
     if style == "tag":
         pw = min(W - px(40), tw + px(90))
         x0 = (W - pw) // 2
@@ -231,7 +266,7 @@ def make_banner(text, th, style):
         img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(px(6))))
         d.rounded_rectangle([x0, 0, x0 + pw, bh], radius=bh // 2, fill=th["banner_bg"])
         d.ellipse([x0 + px(26), bh // 2 - px(7), x0 + px(40), bh // 2 + px(7)], fill=th["accent"])
-        d.text(((W - tw) / 2 + px(10), ty), text, font=f, fill=th["banner_fg"])
+        draw_text(th["banner_fg"], W / 2 + px(10))
     elif style == "marker":
         pw = min(W - px(30), tw + px(110))
         x0 = (W - pw) // 2
@@ -239,11 +274,11 @@ def make_banner(text, th, style):
         pts = [(x0 + px(10), px(14)), (x0 + pw, px(6)), (x0 + pw - px(16), bh - px(4)), (x0, bh + px(2))]
         d.polygon(pts, fill=(*c, 235))
         d.line([(x0 + px(30), bh - px(2)), (x0 + pw - px(40), bh - px(10))], fill=(*th["accent"], 255), width=px(6))
-        d.text(((W - tw) / 2, ty), text, font=f, fill=th["ink"] if th["texture"] not in ("chalk", "grid") else (30, 30, 30))
+        draw_text(th["ink"] if th["texture"] not in ("chalk", "grid") else (30, 30, 30))
     else:  # ribbon
         d.rectangle([0, 0, W, bh], fill=th["banner_bg"])
         d.rectangle([0, bh - px(7), W, bh], fill=th["accent"])
-        d.text(((W - tw) / 2, ty - px(3)), text, font=f, fill=th["banner_fg"])
+        draw_text(th["banner_fg"])
     return img
 
 
@@ -265,11 +300,12 @@ def paste_banner(frame, banner, style, p, y):
 
 
 def make_heading(title, chip, th):
-    f = font(px(36))
     pad = px(18)
-    tw = int(text_w(title, f)) if title else 0
     cf = font(px(26), "sans")
     cw = int(text_w(chip, cf)) + px(22) if chip else 0
+    max_title_width = max(px(120), W - cw - pad * 4 - px(40))
+    f, _ = fit_font(title, px(36), px(22), max_title_width) if title else (font(px(36)), px(36))
+    tw = int(text_w(title, f)) if title else 0
     h = px(54)
     w = (tw + pad * 2 if title else 0) + (cw + (px(10) if title else 0) if chip else 0)
     w = max(w, px(40))
@@ -961,7 +997,7 @@ def build_segments(data, th, top, reserve, base_dir):
         else:
             texts = split_say(say, [max(1, len(p["text"])) for p in pages])
         for k, pg in enumerate(pages):
-            chip = f"{k + 1}/{len(pages)}" if len(pages) > 1 else ""
+            chip = f"PART {k + 1}/{len(pages)}" if len(pages) > 1 else ""
             head_title = title or ("Continued" if k > 0 else "")
             pg.update(scene=sc, scene_index=i, page=k, pages=len(pages), say=texts[k].strip(),
                       heading=(head_title, chip) if (head_title or chip) else None,
