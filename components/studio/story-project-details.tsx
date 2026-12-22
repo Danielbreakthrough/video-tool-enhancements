@@ -43,9 +43,9 @@ export function StoryProjectDetails({
   return (
     <section aria-labelledby="story-details-heading" className="flex flex-col gap-6 rounded-2xl border bg-card p-5 shadow-sm md:p-8">
       <div className="flex flex-col gap-2">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-marker">A story, not a slide deck</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-marker">Plan an image-led video</p>
         <h2 id="story-details-heading" className="text-balance text-2xl font-semibold tracking-tight md:text-3xl">Start with the idea</h2>
-        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">Set a premise and a runtime. You can shape the narration and every scene before rendering.</p>
+        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">Set the topic, runtime, language, and narrator. The runtime and spoken-word target determine how many scenes and image uploads are needed.</p>
       </div>
 
       <div className="flex flex-col gap-5">
@@ -86,8 +86,8 @@ export function StoryProjectDetails({
       </div>
 
       <div className="flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">Gemini generation is optional. If no free-tier key is configured, you can still write the script yourself.</p>
-        <Button size="lg" onClick={onContinue} disabled={!value.title.trim() || !value.description.trim()}>Add characters <span aria-hidden>→</span></Button>
+        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">Script drafting uses OpenRouter&apos;s openrouter/free model. Add OPENROUTER_API_KEY in project Vars to generate; manual writing works without a key.</p>
+        <Button size="lg" onClick={onContinue} disabled={!value.title.trim() || !value.description.trim()}>Continue to script <span aria-hidden>→</span></Button>
       </div>
     </section>
   )

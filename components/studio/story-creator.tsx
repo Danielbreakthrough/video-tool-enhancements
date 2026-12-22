@@ -7,20 +7,20 @@ import type { Studio } from '@/hooks/use-studio'
 import type { Connection } from '@/lib/studio-api'
 import { newScene, type Project } from '@/lib/studio-types'
 import { RenderPanel } from './render-panel'
-import { StoryCharacterSetup } from './story-character-setup'
 import { StoryProjectDetails, type StoryDetails } from './story-project-details'
 import { StoryScriptReview, type StoryDraftScene } from './story-script-review'
 
-const steps = ['Idea', 'Characters', 'Script', 'Render'] as const
+const steps = ['Idea', 'Script & images', 'Render'] as const
 
 function savedStoryDraft(project: Project): StoryDraftScene[] {
-  if (!project.storyMode) return []
-  return project.scenes.filter((scene) => scene.type === 'story').map((scene) => ({
+  return project.scenes.filter((scene) => scene.type === 'image').map((scene, index) => ({
     id: scene.id,
-    title: scene.title || '',
+    title: scene.title || `Scene ${index + 1}`,
     narration: scene.say || scene.text || '',
-    visualCue: scene.visualCue || '',
-    staging: scene.staging || [],
+    visualCue: scene.visualCue || scene.imagePrompt || '',
+    imagePrompt: scene.imagePrompt || scene.visualCue || '',
+    imageKey: scene.imageKey || '',
+    zoom: scene.zoom || (index % 2 === 0 ? 'in' : 'out'),
   }))
 }
 
@@ -36,7 +36,7 @@ export function StoryCreator({
   onOpenEditor: () => void
 }) {
   const { project, assets } = studio
-  const [step, setStep] = useState<0 | 1 | 2 | 3>(() => project.storyMode ? 3 : 0)
+  const [step, setStep] = useState<0 | 1 | 2>(() => project.scenes.some((scene) => scene.type === 'image') ? 2 : 0)
   const [details, setDetails] = useState<StoryDetails>(() => ({
     title: project.storyMode ? project.banner : '',
     description: project.description || '',
@@ -58,14 +58,9 @@ export function StoryCreator({
     })
   }
 
-  const updateCharacters = (characters: Project['characters']) => {
-    studio.update({ characters })
-    setStepError('')
-  }
-
-  const continueToCharacters = () => {
+  const continueToScript = () => {
     if (!details.title.trim() || !details.description.trim()) {
-      setStepError('Add a working title and a short story idea before continuing.')
+      setStepError('Add a working title and a short topic before continuing.')
       return
     }
     updateDetails(details)
@@ -73,46 +68,31 @@ export function StoryCreator({
     setStep(1)
   }
 
-  const continueToScript = () => {
-    const validCharacters = project.characters.length >= 1
-      && project.characters.length <= 3
-      && project.characters.every((character) => character.name.trim() && assets.characters[character.id])
-    if (!validCharacters) {
-      setStepError('Add one to three named characters, each with a PNG, JPEG, or WebP image.')
-      return
-    }
-    setStepError('')
-    setStep(2)
-  }
-
   const continueToRender = () => {
-    const characterIds = new Set(project.characters.map((character) => character.id))
-    const validDrafts = draftScenes.map((scene) => ({
-      ...scene,
-      staging: scene.staging.filter((stage) => characterIds.has(stage.characterId)),
-    }))
-    if (!validDrafts.length || !validDrafts.every((scene) => scene.narration.trim() && scene.visualCue.trim() && scene.staging.length > 0)) {
-      setStepError('Each scene needs narration, a visual cue, and at least one current character.')
+    if (!draftScenes.length || !draftScenes.every((scene) => scene.narration.trim() && scene.imagePrompt.trim() && scene.imageKey && assets.images[scene.imageKey])) {
+      setStepError('Every scene needs narration, an image prompt, and an uploaded or reused image.')
       return
     }
 
-    const scenes = validDrafts.map((scene, index) => newScene('story', {
+    const scenes = draftScenes.map((scene, index) => newScene('image', {
       id: scene.id,
       title: scene.title,
-      text: scene.narration,
       say: scene.narration,
-      visualCue: scene.visualCue,
-      staging: scene.staging,
+      text: '',
+      lines: scene.title,
+      visualCue: scene.imagePrompt,
+      imagePrompt: scene.imagePrompt,
+      imageKey: scene.imageKey,
+      zoom: scene.zoom,
       thumbnail: index === 0,
     }))
 
     studio.replaceProject({
       ...project,
-      storyMode: true,
+      storyMode: false,
       description: details.description,
       durationMinutes: details.durationMinutes,
       language: details.language,
-      characters: project.characters,
       banner: details.title,
       voice: details.voice,
       captions: true,
@@ -122,7 +102,7 @@ export function StoryCreator({
       scenes,
     }, true)
     setStepError('')
-    setStep(3)
+    setStep(2)
   }
 
   return (
@@ -135,7 +115,7 @@ export function StoryCreator({
             </span>
             <div>
               <h1 className="text-lg font-semibold tracking-tight">Cartoon Story Studio</h1>
-              <p className="text-xs text-primary-foreground/70">Your characters, in motion</p>
+              <p className="text-xs text-primary-foreground/70">Narration, images, and camera motion</p>
             </div>
           </div>
           <Button type="button" variant="secondary" onClick={onOpenEditor}>
@@ -147,9 +127,9 @@ export function StoryCreator({
 
       <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:gap-8 md:px-8 md:py-10">
         <div className="flex flex-col gap-3">
-          <p className="text-sm leading-relaxed text-muted-foreground">Create an original, character-led video. Review the words and staging first; the renderer animates your uploaded art as 2D sprites.</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">Build an image-led video: the voiceover and runtime guide the scene count, and every scene gets its own image upload, reusable image, or copyable prompt.</p>
           <nav aria-label="Story creation steps">
-            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <ol className="grid grid-cols-3 gap-2">
               {steps.map((label, index) => {
                 const complete = index < step
                 const active = index === step
@@ -158,9 +138,7 @@ export function StoryCreator({
                     <button
                       type="button"
                       aria-current={active ? 'step' : undefined}
-                      onClick={() => {
-                        if (index <= step) setStep(index as 0 | 1 | 2 | 3)
-                      }}
+                      onClick={() => { if (index <= step) setStep(index as 0 | 1 | 2) }}
                       disabled={index > step}
                       className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? 'border-primary bg-primary text-primary-foreground' : complete ? 'border-primary/30 bg-card text-foreground' : 'bg-card text-muted-foreground'}`}
                     >
@@ -176,42 +154,33 @@ export function StoryCreator({
 
         {stepError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{stepError}</p>}
 
-        {step === 0 && <StoryProjectDetails value={details} onChange={updateDetails} onContinue={continueToCharacters} />}
+        {step === 0 && <StoryProjectDetails value={details} onChange={updateDetails} onContinue={continueToScript} />}
         {step === 1 && (
-          <StoryCharacterSetup
-            characters={project.characters ?? []}
-            assets={assets}
-            onCharactersChange={updateCharacters}
-            onImageChange={studio.setCharacterImage}
-            onBack={() => setStep(0)}
-            onContinue={continueToScript}
-          />
-        )}
-        {step === 2 && (
           <StoryScriptReview
             details={details}
-            characters={project.characters ?? []}
             savedScenes={project.scenes}
             draftScenes={draftScenes}
+            assets={assets}
+            onImageChange={studio.setImage}
             onDraftChange={setDraftScenes}
             onDetailsChange={updateDetails}
-            onBack={() => setStep(1)}
+            onBack={() => setStep(0)}
             onContinue={continueToRender}
           />
         )}
-        {step === 3 && (
+        {step === 2 && (
           <div className="flex flex-col gap-5">
             <section className="flex flex-col gap-3 rounded-2xl border bg-card p-5 md:flex-row md:items-center md:justify-between md:p-6">
               <div className="flex flex-col gap-1">
-                <h2 className="text-xl font-semibold tracking-tight">{project.banner || 'Your cartoon story'}</h2>
-                <p className="text-sm leading-relaxed text-muted-foreground">{project.scenes.length} scenes · {project.characters.length} characters · target {project.durationMinutes} minutes · subtitles on</p>
+                <h2 className="text-xl font-semibold tracking-tight">{project.banner || 'Your image story'}</h2>
+                <p className="text-sm leading-relaxed text-muted-foreground">{project.scenes.length} scenes · {project.durationMinutes} minute target · {project.voice} · {project.scenes.length} image slots</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={() => setStep(2)}>Back to script</Button>
+                <Button type="button" variant="outline" onClick={() => setStep(1)}>Back to script & images</Button>
                 <Button type="button" variant="outline" onClick={onOpenEditor}>Open whiteboard editor</Button>
               </div>
             </section>
-            <p className="rounded-lg border bg-muted px-4 py-3 text-sm leading-relaxed text-muted-foreground">Long renders can take a while. The current renderer processes one job at a time and stops jobs after 45 minutes; a 30-minute target is an estimate, not a real-time promise.</p>
+            <p className="rounded-lg border bg-muted px-4 py-3 text-sm leading-relaxed text-muted-foreground">The video uses your uploaded scene images with slow zoom motion. Reuse an image in multiple scenes from the script editor, or replace any scene&apos;s image in the whiteboard editor.</p>
             <RenderPanel studio={studio} connection={connection} onNeedConnection={onNeedConnection} />
           </div>
         )}

@@ -72,6 +72,8 @@ export interface Scene {
   align: '' | 'left' | 'center'
   thumbnail: boolean
   imageKey?: string
+  imagePrompt?: string
+  zoom?: 'in' | 'out'
 }
 
 export interface Project {

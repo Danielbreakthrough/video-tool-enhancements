@@ -108,6 +108,7 @@ export function SceneEditor({ studio, scene, index }: { studio: Studio; scene: S
             onChange={(f) => scene.imageKey && studio.setImage(scene.imageKey, f)}
             hint={scene.type === 'sketch' ? 'Clear pictures with simple shapes look best when hand-drawn.' : 'Shown full screen with a slow zoom.'}
           />
+          {scene.type === 'image' && <SelectField label="Camera motion" value={scene.zoom || (index % 2 === 0 ? 'in' : 'out')} onChange={(zoom) => set({ zoom })} options={[{ value: 'in', label: 'Slow zoom in' }, { value: 'out', label: 'Slow zoom out' }]} hint="The image slowly zooms in or out while its scene plays." />}
           <TextArea label="Caption" rows={2} value={scene.lines} onChange={(v) => set({ lines: v })} placeholder="A short label or explanation for the image" hint={<>Describe what viewers should notice. {MARKUP_HELP}</>} />
         </>
       )}

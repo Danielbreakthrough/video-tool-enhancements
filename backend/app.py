@@ -274,6 +274,8 @@ def build_script(project: dict, files, folder: Path):
             out["mode"] = sc["mode"]
         if sc.get("transition") in TRANSITIONS:
             out["transition"] = sc["transition"]
+        if sc.get("zoom") in ("in", "out"):
+            out["zoom"] = sc["zoom"]
         if sc.get("align") in ("left", "center"):
             out["align"] = sc["align"]
         out["hold"] = num(sc.get("hold"), 0, 20, 0)

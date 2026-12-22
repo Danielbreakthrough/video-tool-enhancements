@@ -604,7 +604,7 @@ def layout_scene(sc, th, area, base_dir, scene_no):
     page = dict(items=[], text=" ".join(t for _, t in caps))
     y0 = B - cap_h
     if kind == "image":
-        page["photo"] = dict(path=img_path, top=T - px(10), zoom_in=scene_no % 2 == 0)
+        page["photo"] = dict(path=img_path, top=T - px(10), zoom_in=sc.get("zoom", "in" if scene_no % 2 == 0 else "out") != "out")
         if caps:
             page["strip_y"] = y0 - px(30)
     else:
