@@ -16,11 +16,13 @@ export function StudioHeader({
   connection,
   onOpenConnection,
   onOpenScript,
+  onOpenStoryCreator,
 }: {
   studio: Studio
   connection: Connection
   onOpenConnection: () => void
   onOpenScript: () => void
+  onOpenStoryCreator: () => void
 }) {
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -65,6 +67,10 @@ export function StudioHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        <Button variant="ghost" size="sm" className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground" onClick={onOpenStoryCreator}>
+          <PenLine aria-hidden />
+          Cartoon creator
+        </Button>
         <Button variant="ghost" size="sm" className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground" onClick={() => setTemplatesOpen(true)}>
           <LayoutTemplate aria-hidden />
           Templates

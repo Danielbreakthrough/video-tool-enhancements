@@ -8,8 +8,8 @@ const geist = Geist({ subsets: ['latin'], variable: '--font-geist' })
 const caveat = Caveat({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-caveat' })
 
 export const metadata: Metadata = {
-  title: 'Whiteboard Studio · write, draw & speak videos',
-  description: 'Build hand-drawn whiteboard explainer videos with narration, transitions, captions and YouTube chapters.',
+  title: 'Cartoon Story Studio · create character-led videos',
+  description: 'Turn an idea and your character art into narrated cartoon story videos, with editable scene cues, subtitles and downloadable SRT captions.',
   robots: { index: false, follow: false },
 }
 

@@ -972,19 +972,172 @@ def scene_label(sc, i):
     return (sc.get("text") or f"Scene {i + 1}")[:50].strip()
 
 
+def make_story_background(scene_index, visual_cue=""):
+    cue = str(visual_cue or "").lower()
+    is_night = any(word in cue for word in ("night", "moon", "star", "dark", "midnight"))
+    is_water = any(word in cue for word in ("sea", "ocean", "river", "lake", "boat", "water", "wave"))
+    is_forest = any(word in cue for word in ("forest", "woods", "garden", "tree", "jungle"))
+    is_city = any(word in cue for word in ("city", "town", "street", "market", "building"))
+    if is_night:
+        sky, mid, ground = (28, 45, 82), (92, 104, 132), (57, 76, 94)
+    elif is_water:
+        sky, mid, ground = (91, 166, 197), (196, 222, 213), (58, 137, 164)
+    elif is_forest:
+        sky, mid, ground = (105, 170, 197), (188, 213, 166), (65, 119, 86)
+    elif is_city:
+        sky, mid, ground = (115, 177, 201), (224, 216, 184), (112, 128, 137)
+    else:
+        palette = [
+            ((107, 175, 205), (210, 226, 196), (91, 148, 101)),
+            ((118, 169, 201), (226, 217, 184), (122, 148, 108)),
+            ((102, 166, 196), (205, 224, 209), (89, 139, 120)),
+        ]
+        sky, mid, ground = palette[scene_index % len(palette)]
+
+    bw, bh = W + px(80), H + px(40)
+    split = int(bh * 0.64)
+    arr = np.empty((bh, bw, 3), dtype=np.uint8)
+    top = np.asarray(sky, dtype=np.float32)
+    middle = np.asarray(mid, dtype=np.float32)
+    bottom = np.asarray(ground, dtype=np.float32)
+    for y in range(split):
+        t = y / max(1, split - 1)
+        arr[y] = (top * (1 - t) + middle * t).astype(np.uint8)
+    for y in range(split, bh):
+        t = (y - split) / max(1, bh - split - 1)
+        arr[y] = (middle * (1 - t) + bottom * t).astype(np.uint8)
+    image = Image.fromarray(arr, "RGB")
+    draw = ImageDraw.Draw(image)
+    horizon = int(bh * 0.67)
+    if not is_night:
+        sun_x = int(bw * (0.72 if scene_index % 2 else 0.25))
+        draw.ellipse([sun_x - px(42), px(55), sun_x + px(42), px(139)], fill=(248, 222, 153))
+        for cloud_x, cloud_y in ((bw * 0.28, bh * 0.22), (bw * 0.72, bh * 0.3)):
+            r = px(27)
+            draw.ellipse([int(cloud_x - r * 2), int(cloud_y - r), int(cloud_x + r * 2), int(cloud_y + r)], fill=(238, 244, 235))
+            draw.ellipse([int(cloud_x - r), int(cloud_y - r * 1.6), int(cloud_x + r), int(cloud_y + r * 0.6)], fill=(238, 244, 235))
+    if is_water:
+        water_y = int(bh * 0.62)
+        draw.rectangle([0, water_y, bw, bh], fill=ground)
+        for row in range(6):
+            y = water_y + px(24 + row * 42)
+            points = [(x, y + int(math.sin(x / max(1, px(100)) + row) * px(4))) for x in range(0, bw + px(20), max(1, px(20)))]
+            draw.line(points, fill=(142, 195, 196), width=max(1, px(2)))
+    elif is_city:
+        for index in range(8):
+            building_w = px(92 + (index % 3) * 18)
+            x = index * bw // 8 - px(8)
+            height = px(120 + (index * 47 % 110))
+            y = horizon - height
+            color = (101, 120, 135) if index % 2 else (123, 137, 145)
+            draw.rectangle([x, y, x + building_w, horizon + px(25)], fill=color)
+            for wy in range(y + px(22), horizon, px(34)):
+                for wx in range(x + px(14), x + building_w - px(8), px(28)):
+                    draw.rectangle([wx, wy, wx + px(9), wy + px(13)], fill=(231, 219, 171))
+    elif is_forest:
+        draw.polygon([(0, horizon), (bw * 0.18, horizon - px(80)), (bw * 0.45, horizon + px(10)),
+                      (bw * 0.7, horizon - px(95)), (bw, horizon - px(12)), (bw, bh), (0, bh)], fill=ground)
+        for index in range(7):
+            x = int((index + 0.5) * bw / 7)
+            trunk_top = horizon - px(80 + (index * 31 % 95))
+            draw.rectangle([x - px(8), trunk_top, x + px(8), bh], fill=(82, 91, 70))
+            draw.ellipse([x - px(54), trunk_top - px(52), x + px(54), trunk_top + px(36)], fill=(74, 126, 88))
+    else:
+        draw.polygon([(0, horizon + px(30)), (bw * 0.22, horizon - px(60)), (bw * 0.46, horizon + px(16)),
+                      (bw * 0.74, horizon - px(75)), (bw, horizon + px(5)), (bw, bh), (0, bh)], fill=ground)
+        draw.polygon([(0, horizon + px(95)), (bw * 0.3, horizon + px(24)), (bw * 0.56, horizon + px(104)),
+                      (bw * 0.84, horizon + px(31)), (bw, horizon + px(88)), (bw, bh), (0, bh)], fill=tuple(max(0, c - 18) for c in ground))
+    if is_night:
+        for index in range(22):
+            x = (index * px(173) + px(51)) % bw
+            y = (index * px(79) + px(33)) % max(1, int(bh * 0.55))
+            r = max(1, px(2 if index % 3 else 3))
+            draw.ellipse([x - r, y - r, x + r, y + r], fill=(242, 229, 181))
+        draw.ellipse([bw - px(240), px(70), bw - px(160), px(150)], fill=(237, 227, 192))
+    return image
+
+
+def prepare_story_sprites(staging, base_dir):
+    prepared = []
+    count = max(1, len(staging))
+    max_width = W * (0.46 if count == 1 else 0.34)
+    max_height = H * 0.64
+    for cue in staging:
+        path = base_dir / str(cue.get("image") or "")
+        if not path.is_file():
+            continue
+        try:
+            sprite = Image.open(path).convert("RGBA")
+        except Exception as e:  # noqa: BLE001
+            warn(f"A character image could not be opened: {e}")
+            continue
+        scale = clamp(float(cue.get("scale", 1.0)), 0.55, 1.25)
+        fit = min(max_width / max(1, sprite.width), max_height / max(1, sprite.height)) * scale
+        sprite = sprite.resize((max(1, int(sprite.width * fit)), max(1, int(sprite.height * fit))), Image.LANCZOS)
+        prepared.append((cue, sprite))
+    return prepared
+
+
+def draw_story_sprites(frame, sprites, ts, total, scene_index):
+    for index, (cue, source) in enumerate(sprites):
+        enter = ease_out(ts / 0.7)
+        exit_style = cue.get("exit", "fade")
+        exit_progress = clamp((total - ts) / 0.65, 0, 1)
+        opacity = enter
+        if exit_style == "fade":
+            opacity = min(opacity, exit_progress)
+        if opacity <= 0.01:
+            continue
+        sprite = source
+        if cue.get("entrance") == "pop" and ts < 0.4:
+            pop_scale = 0.72 + 0.28 * ease_out(ts / 0.4)
+            sprite = source.resize((max(1, int(source.width * pop_scale)), max(1, int(source.height * pop_scale))), Image.BILINEAR)
+        position = cue.get("position", "center")
+        x_ratio = {"left": 0.25, "center": 0.5, "right": 0.75}.get(position, 0.5)
+        x = int(W * x_ratio - sprite.width / 2)
+        y = H - px(42) - sprite.height
+        action = str(cue.get("action") or "").lower()
+        progress = clamp(ts / max(total, 0.1), 0, 1)
+        phase = ts * 1.3 + index * 1.7 + scene_index * 0.3
+        if any(word in action for word in ("jump", "leap", "hop")):
+            y -= int(abs(math.sin(progress * math.pi * 2)) * px(24))
+        elif any(word in action for word in ("fly", "float", "soar", "hover")):
+            y -= int(math.sin(phase * 1.4) * px(13))
+        else:
+            y -= int(math.sin(phase) * px(5))
+        if any(word in action for word in ("walk", "run", "move", "travel", "approach")):
+            x += int(math.sin(phase * 0.8) * px(16))
+        entrance = cue.get("entrance", "fade")
+        entrance_offset = int((1 - enter) * W * 0.22)
+        if entrance == "slide-left":
+            x -= entrance_offset
+        elif entrance == "slide-right":
+            x += entrance_offset
+        if exit_style in ("slide-left", "slide-right") and total - ts < 0.65:
+            exit_offset = int((1 - exit_progress) * W * 0.2)
+            x += -exit_offset if exit_style == "slide-left" else exit_offset
+        alpha = sprite.getchannel("A").point(lambda value: int(value * opacity))
+        frame.paste(sprite, (x, y), alpha)
+
+
 def build_segments(data, th, top, reserve, base_dir):
     segs = []
     default_trans = data.get("transition", "auto")
     auto_i = 0
+    story_mode = bool(data.get("story_mode"))
     for i, sc in enumerate(data["scenes"]):
         title = (sc.get("title") or "").strip()[:60]
         area_head = (px(70), top + px(70), W - px(70), H - px(36) - reserve)
         area_plain = (px(70), top + px(10), W - px(70), H - px(36) - reserve)
-        pages = layout_scene(sc, th, area_head if title else area_plain, base_dir, i + 1)
-        if len(pages) > 1 and not title:
-            pages = layout_scene(sc, th, area_head, base_dir, i + 1)
-        if len(pages) > 1:
-            warn(f"Scene {i + 1} is long, it was split into {len(pages)} boards.")
+        if story_mode:
+            narration = (sc.get("say") or sc.get("text") or "").strip()
+            pages = [dict(items=[], text=narration)]
+        else:
+            pages = layout_scene(sc, th, area_head if title else area_plain, base_dir, i + 1)
+            if len(pages) > 1 and not title:
+                pages = layout_scene(sc, th, area_head, base_dir, i + 1)
+            if len(pages) > 1:
+                warn(f"Scene {i + 1} is long, it was split into {len(pages)} boards.")
         trans = sc.get("transition") or default_trans
         if trans == "auto":
             trans = AUTO_ORDER[auto_i % len(AUTO_ORDER)]
@@ -1000,7 +1153,7 @@ def build_segments(data, th, top, reserve, base_dir):
             chip = f"PART {k + 1}/{len(pages)}" if len(pages) > 1 else ""
             head_title = title or ("Continued" if k > 0 else "")
             pg.update(scene=sc, scene_index=i, page=k, pages=len(pages), say=texts[k].strip(),
-                      heading=(head_title, chip) if (head_title or chip) else None,
+                      heading=None if story_mode else ((head_title, chip) if (head_title or chip) else None),
                       transition=trans if k == 0 else "scroll", label=scene_label(sc, i))
             segs.append(pg)
     return segs
@@ -1205,8 +1358,9 @@ def make_watermark(data, base_dir, th):
 
 def render(segs, total_all, data, th, audio, out, base_dir, captions):
     bg = make_background(th)
+    story_mode = bool(data.get("story_mode"))
     style = data.get("banner_style", "ribbon")
-    banner_text = (data.get("banner") or "").strip()
+    banner_text = "" if story_mode else (data.get("banner") or "").strip()
     banner = make_banner(banner_text, th, style) if banner_text else None
     by = px(22)
     band = by + banner.height if banner else 0
@@ -1238,6 +1392,8 @@ def render(segs, total_all, data, th, audio, out, base_dir, captions):
         items = sg["items"]
         heading = make_heading(*sg["heading"], th) if sg["heading"] else None
         hx, hy = px(70), (band + px(14)) if banner else px(24)
+        story_background = make_story_background(si, sg["scene"].get("visual_cue", "")) if story_mode else None
+        story_sprites = prepare_story_sprites(sg["scene"].get("staging", []), base_dir) if story_mode else []
         photo = None
         if sg.get("photo"):
             ph = sg["photo"]
@@ -1261,6 +1417,13 @@ def render(segs, total_all, data, th, audio, out, base_dir, captions):
         outro_btn = next((it for it in items if it["kind"] == "pop" and it.get("img2") is not None), None)
 
         def backdrop(ts):
+            if story_background is not None:
+                max_x = max(0, story_background.width - W)
+                max_y = max(0, story_background.height - H)
+                progress = clamp(ts / max(total, 0.1), 0, 1)
+                x = int(max_x * (progress if si % 2 == 0 else 1 - progress))
+                y = int(max_y * (0.35 + 0.3 * math.sin(progress * math.pi)))
+                return story_background.crop((x, y, x + W, y + H))
             if photo:
                 big, ptop, zin = photo
                 rw, rh = W, H - ptop
@@ -1285,6 +1448,8 @@ def render(segs, total_all, data, th, audio, out, base_dir, captions):
                 paste_banner(frame, banner, style, tg / BANNER_IN, by)
             else:
                 frame = backdrop(ts)
+            if story_mode:
+                draw_story_sprites(frame, story_sprites, ts, total, si)
             if heading is not None and ts >= sg["t_head"]:
                 p = (ts - sg["t_head"]) / HEAD_POP
                 e = ease_back(p)
@@ -1410,9 +1575,11 @@ def render(segs, total_all, data, th, audio, out, base_dir, captions):
                 d = ImageDraw.Draw(frame)
                 d.rectangle([0, H - px(6), int(W * tg / total_all), H], fill=th["accent"])
             if si == 0 and ts < 0.4:
-                frame = Image.blend(bg, frame, ts / 0.4)
+                fade_start = backdrop(0) if story_mode else bg
+                frame = Image.blend(fade_start, frame, ts / 0.4)
             if tg > total_all - 0.6:
-                frame = Image.blend(frame, bg, clamp((tg - (total_all - 0.6)) / 0.6, 0, 1))
+                fade_target = backdrop(ts) if story_mode else bg
+                frame = Image.blend(frame, fade_target, clamp((tg - (total_all - 0.6)) / 0.6, 0, 1))
             proc.stdin.write(frame.tobytes())
             frames_done += 1
             if frames_done % 15 == 0:

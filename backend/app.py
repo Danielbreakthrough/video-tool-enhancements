@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file
+from PIL import Image
 
 BASE = Path(__file__).parent.resolve()
 JOBS_DIR = BASE / "jobs"
@@ -31,7 +32,10 @@ sys.path.insert(0, str(BASE))
 from make_video import TRANSITIONS, THEMES  # noqa: E402
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+CHARACTER_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".ogg"}
+MAX_CHARACTER_FILE_BYTES = 10 * 1024 * 1024
+MAX_CHARACTER_PIXELS = 20_000_000
 SCENE_TYPES = {"title", "lines", "story", "quote", "compare", "image", "sketch", "outro"}
 MODES = {"together", "then"}
 ASPECTS = {"16:9", "9:16", "1:1"}
@@ -121,12 +125,28 @@ def clean_old_jobs():
                 JOBS.pop(d.name, None)
 
 
-def save_upload(fs, folder: Path, allowed: set, prefix: str):
+def save_upload(fs, folder: Path, allowed: set, prefix: str, max_bytes=None, verify_image=False):
     ext = Path(fs.filename or "").suffix.lower()
     if ext not in allowed:
         raise ValueError(f"File type {ext or '(none)'} is not allowed")
     name = f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
-    fs.save(folder / name)
+    path = folder / name
+    fs.save(path)
+    if max_bytes and path.stat().st_size > max_bytes:
+        path.unlink(missing_ok=True)
+        raise ValueError(f"File is larger than {max_bytes // (1024 * 1024)} MB")
+    if verify_image:
+        try:
+            with Image.open(path) as image:
+                if image.width * image.height > MAX_CHARACTER_PIXELS:
+                    raise ValueError("Image dimensions are too large (maximum 20 megapixels)")
+                image.verify()
+        except ValueError:
+            path.unlink(missing_ok=True)
+            raise
+        except Exception as e:  # noqa: BLE001
+            path.unlink(missing_ok=True)
+            raise ValueError("That file is not a valid image") from e
     return name
 
 
@@ -155,13 +175,81 @@ def build_script(project: dict, files, folder: Path):
     default_trans = project.get("transition", "auto")
     if default_trans != "auto" and default_trans not in TRANSITIONS:
         raise ValueError("Unknown transition")
+    story_mode = bool(project.get("storyMode"))
+    character_files = {}
+    characters = []
+    if story_mode:
+        character_rows = project.get("characters")
+        if not isinstance(character_rows, list) or not 1 <= len(character_rows) <= 3:
+            raise ValueError("Cartoon stories need one to three characters")
+        if project.get("durationMinutes") not in (2, 5, 10, 15, 20, 30):
+            raise ValueError("Choose a supported story runtime")
+        names = set()
+        for i, character in enumerate(character_rows, 1):
+            if not isinstance(character, dict):
+                raise ValueError(f"Character {i}: invalid character data")
+            character_id = str(character.get("id") or "")
+            name = str(character.get("name") or "").strip()[:40]
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", character_id):
+                raise ValueError(f"Character {i}: invalid character id")
+            if not name or name.casefold() in names:
+                raise ValueError("Character names must be present and unique")
+            names.add(name.casefold())
+            fs = files.get(f"character_{character_id}")
+            if fs is None or not fs.filename:
+                raise ValueError(f"Character {name}: upload an image")
+            try:
+                image_name = save_upload(fs, folder, CHARACTER_EXT, f"character{i}", MAX_CHARACTER_FILE_BYTES, True)
+            except ValueError as e:
+                raise ValueError(f"Character {name}: {e}") from e
+            character_files[character_id] = image_name
+            characters.append({"id": character_id, "name": name, "notes": str(character.get("notes") or "").strip()[:240], "image": image_name})
     scenes = []
     for i, sc in enumerate(scenes_in, 1):
+        if not isinstance(sc, dict):
+            raise ValueError(f"Scene {i}: invalid scene data")
         kind = sc.get("type", "lines")
         if kind not in SCENE_TYPES:
             raise ValueError(f"Scene {i}: unknown type")
+        if story_mode and kind != "story":
+            raise ValueError(f"Scene {i}: cartoon stories must use story scenes")
         out = {"type": kind}
         text = str(sc.get("text") or "").strip()[:MAX_TEXT]
+        if story_mode:
+            narration = str(sc.get("say") or text).strip()
+            visual_cue = str(sc.get("visualCue") or "").strip()[:500]
+            if not narration or len(narration) > MAX_TEXT:
+                raise ValueError(f"Scene {i}: narration must be between 1 and {MAX_TEXT} characters")
+            if not visual_cue:
+                raise ValueError(f"Scene {i}: add a visual cue")
+            staging_in = sc.get("staging")
+            if not isinstance(staging_in, list) or not 1 <= len(staging_in) <= 3:
+                raise ValueError(f"Scene {i}: stage one to three characters")
+            staging = []
+            staged_ids = set()
+            for cue in staging_in:
+                if not isinstance(cue, dict):
+                    raise ValueError(f"Scene {i}: invalid character staging")
+                character_id = str(cue.get("characterId") or "")
+                if character_id not in character_files or character_id in staged_ids:
+                    raise ValueError(f"Scene {i}: staging references an unknown or repeated character")
+                staged_ids.add(character_id)
+                position = cue.get("position") if cue.get("position") in ("left", "center", "right") else "center"
+                entrance = cue.get("entrance") if cue.get("entrance") in ("fade", "slide-left", "slide-right", "pop") else "fade"
+                exit_style = cue.get("exit") if cue.get("exit") in ("fade", "slide-left", "slide-right", "none") else "fade"
+                staging.append({
+                    "character_id": character_id,
+                    "image": character_files[character_id],
+                    "action": str(cue.get("action") or visual_cue).strip()[:240],
+                    "position": position,
+                    "scale": num(cue.get("scale"), 0.55, 1.25, 1.0),
+                    "entrance": entrance,
+                    "exit": exit_style,
+                })
+            out["say"] = narration
+            out["text"] = narration
+            out["visual_cue"] = visual_cue
+            out["staging"] = staging
         lines = text_lines(sc.get("lines"))
         if kind in ("story", "quote") and not text:
             raise ValueError(f"Scene {i}: write the text")
@@ -207,6 +295,9 @@ def build_script(project: dict, files, folder: Path):
     pitch = int(num(project.get("pitch"), -30, 30, 0))
     script = {
         "banner": str(project.get("banner") or "").strip()[:80],
+        "story_mode": story_mode,
+        "duration_minutes": project.get("durationMinutes") if story_mode else None,
+        "characters": characters,
         "banner_style": project.get("bannerStyle") if project.get("bannerStyle") in BANNER_STYLES else "ribbon",
         "theme": theme,
         "aspect": project.get("aspect") if project.get("aspect") in ASPECTS else "16:9",
@@ -223,7 +314,7 @@ def build_script(project: dict, files, folder: Path):
         "duck": bool(project.get("duck", True)),
         "sfx": bool(project.get("sfx")),
         "sfx_volume": num(project.get("sfxVolume"), 0, 1.5, 0.5),
-        "captions": bool(project.get("captions")),
+        "captions": bool(project.get("captions", story_mode)),
         "progress_bar": bool(project.get("progressBar")),
         "handle": str(project.get("handle") or "").strip()[:40],
         "watermark_opacity": num(project.get("watermarkOpacity"), 0.1, 1, 0.8),
@@ -252,7 +343,7 @@ def run_job(job_id, folder, no_voice):
                 QUEUE.remove(job_id)
         if job.get("status") == "cancelled":
             return
-        job.update(status="running", progress=2, message="Laying out boards", started=time.time())
+        job.update(status="running", progress=2, message="Preparing cartoon scenes" if job.get("story_mode") else "Laying out boards", started=time.time())
         out = folder / "out.mp4"
         cmd = [sys.executable, str(BASE / "make_video.py"), str(folder / "script.json"), "-o", str(out)]
         if no_voice:
@@ -279,7 +370,8 @@ def run_job(job_id, folder, no_voice):
                     job.update(progress=4 + 18 * a / n, message="Recording the voice")
                 m = re.match(r"PROGRESS (\d+)/(\d+)", line)
                 if m:
-                    job.update(message=f"Drawing board {m.group(1)} of {m.group(2)}")
+                    stage_name = "Rendering scene" if job.get("story_mode") else "Drawing board"
+                    job.update(message=f"{stage_name} {m.group(1)} of {m.group(2)}")
                 m = re.match(r"FRAME (\d+)/(\d+)", line)
                 if m:
                     a, n = int(m.group(1)), int(m.group(2))
@@ -340,6 +432,8 @@ def generate():
         project = json.loads(request.form.get("project", "{}"))
     except json.JSONDecodeError:
         return jsonify(error="Bad project data"), 400
+    if not isinstance(project, dict):
+        return jsonify(error="Project data must be an object"), 400
     job_id = uuid.uuid4().hex[:12]
     folder = JOBS_DIR / job_id
     folder.mkdir()
@@ -351,7 +445,7 @@ def generate():
         return jsonify(error=str(e)), 400
     with JOBS_LOCK:
         JOBS[job_id] = dict(id=job_id, status="queued", progress=0, message="Waiting in line", log="", warnings=[],
-                            created=time.time(), title=script["banner"] or "Untitled video")
+                            created=time.time(), title=script["banner"] or "Untitled video", story_mode=script["story_mode"])
         QUEUE.append(job_id)
     threading.Thread(target=run_job, args=(job_id, folder, bool(project.get("noVoice"))), daemon=True).start()
     return jsonify(id=job_id)

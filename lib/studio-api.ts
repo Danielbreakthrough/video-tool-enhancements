@@ -90,6 +90,7 @@ export function fileUrl(c: Connection, id: string, kind: 'video' | 'srt' | 'thum
 
 export interface Assets {
   images: Record<string, Blob>
+  characters: Record<string, Blob>
   music?: Blob
   logo?: Blob
   hand?: Blob
@@ -107,6 +108,10 @@ export async function startRender(c: Connection, project: Project, assets: Asset
     if ((s.type === 'image' || s.type === 'sketch') && s.imageKey && assets.images[s.imageKey]) {
       form.append(`img_${s.imageKey}`, fileFrom(assets.images[s.imageKey], `${s.imageKey}.png`))
     }
+  }
+  for (const character of project.characters ?? []) {
+    const image = assets.characters[character.id]
+    if (image) form.append(`character_${character.id}`, fileFrom(image, `${character.id}.png`))
   }
   if (assets.music) form.append('music', fileFrom(assets.music, 'music.mp3'))
   if (assets.logo) form.append('logo', fileFrom(assets.logo, 'logo.png'))

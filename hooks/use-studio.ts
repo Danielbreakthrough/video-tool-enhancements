@@ -10,7 +10,7 @@ const ASSETS_KEY = 'wbs-assets-v2'
 
 export function useStudio() {
   const [project, setProject] = useState<Project>(defaultProject)
-  const [assets, setAssets] = useState<Assets>({ images: {} })
+  const [assets, setAssets] = useState<Assets>({ images: {}, characters: {} })
   const [selectedId, setSelectedId] = useState<string>('')
   const [loaded, setLoaded] = useState(false)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -21,7 +21,7 @@ export function useStudio() {
       .then(([p, a]) => {
         if (!active) return
         if (p?.scenes?.length) setProject({ ...defaultProject(), ...p })
-        if (a) setAssets({ ...a, images: a.images ?? {} })
+        if (a) setAssets({ ...a, images: a.images ?? {}, characters: a.characters ?? {} })
       })
       .catch(() => {})
       .finally(() => active && setLoaded(true))
@@ -116,6 +116,15 @@ export function useStudio() {
     })
   }, [])
 
+  const setCharacterImage = useCallback((id: string, blob: Blob | null) => {
+    setAssets((a) => {
+      const characters = { ...a.characters }
+      if (blob) characters[id] = blob
+      else delete characters[id]
+      return { ...a, characters }
+    })
+  }, [])
+
   const setAsset = useCallback((name: 'music' | 'logo' | 'hand', blob: Blob | null) => {
     setAssets((a) => ({ ...a, [name]: blob ?? undefined }))
   }, [])
@@ -124,7 +133,7 @@ export function useStudio() {
     const next = { ...defaultProject(), ...p }
     setProject(next)
     setSelectedId(next.scenes[0]?.id ?? '')
-    if (!keepAssets) setAssets({ images: {} })
+    if (!keepAssets) setAssets({ images: {}, characters: {} })
   }, [])
 
   const reset = useCallback(() => {
@@ -146,6 +155,7 @@ export function useStudio() {
     removeScene,
     moveScene,
     setImage,
+    setCharacterImage,
     setAsset,
     replaceProject,
     reset,

@@ -12,12 +12,14 @@ import { RenderPanel } from './render-panel'
 import { SceneEditor } from './scene-editor'
 import { SceneList } from './scene-list'
 import { StudioHeader } from './studio-header'
+import { StoryCreator } from './story-creator'
 
 export function StudioApp() {
   const studio = useStudio()
   const [connection, setConnection] = useState<Connection>({ url: defaultApiUrl(), password: '' })
   const [connOpen, setConnOpen] = useState(false)
   const [scriptOpen, setScriptOpen] = useState(false)
+  const [view, setView] = useState<'creator' | 'editor'>('creator')
 
   useEffect(() => setConnection(loadConnection()), [])
 
@@ -38,8 +40,18 @@ export function StudioApp() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <StudioHeader studio={studio} connection={connection} onOpenConnection={() => setConnOpen(true)} onOpenScript={() => setScriptOpen(true)} />
+    <>
+      <div hidden={view !== 'creator'}>
+        <StoryCreator
+          studio={studio}
+          connection={connection}
+          onNeedConnection={() => setConnOpen(true)}
+          onOpenEditor={() => setView('editor')}
+        />
+      </div>
+      <div hidden={view !== 'editor'}>
+        <div className="flex min-h-dvh flex-col">
+      <StudioHeader studio={studio} connection={connection} onOpenConnection={() => setConnOpen(true)} onOpenScript={() => setScriptOpen(true)} onOpenStoryCreator={() => setView('creator')} />
       <main className="grid flex-1 gap-5 p-4 md:p-6 lg:grid-cols-[280px_minmax(0,1fr)_360px]">
         <aside className="order-2 lg:order-1 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:pr-1">
           <SceneList studio={studio} />
@@ -72,6 +84,8 @@ export function StudioApp() {
           studio.replaceProject({ ...project, scenes: replace ? scenes : [...project.scenes, ...scenes] }, true)
         }}
       />
-    </div>
+        </div>
+      </div>
+    </>
   )
 }

@@ -36,6 +36,25 @@ export type Aspect = '16:9' | '9:16' | '1:1'
 export type Quality = 'draft' | '720p' | '1080p'
 export type Mode = 'then' | 'together'
 
+export type StagePosition = 'left' | 'center' | 'right'
+export type StageEntrance = 'fade' | 'slide-left' | 'slide-right' | 'pop'
+export type StageExit = 'fade' | 'slide-left' | 'slide-right' | 'none'
+
+export interface Character {
+  id: string
+  name: string
+  notes: string
+}
+
+export interface CharacterStage {
+  characterId: string
+  action: string
+  position: StagePosition
+  scale: number
+  entrance: StageEntrance
+  exit: StageExit
+}
+
 export interface Scene {
   id: string
   type: SceneType
@@ -45,6 +64,8 @@ export interface Scene {
   right: string
   author: string
   say: string
+  visualCue: string
+  staging: CharacterStage[]
   mode: '' | Mode
   transition: '' | Transition
   hold: number
@@ -54,6 +75,11 @@ export interface Scene {
 }
 
 export interface Project {
+  storyMode: boolean
+  description: string
+  durationMinutes: 2 | 5 | 10 | 15 | 20 | 30
+  language: string
+  characters: Character[]
   banner: string
   bannerStyle: BannerStyle
   theme: ThemeId
@@ -213,6 +239,8 @@ export function newScene(type: SceneType, patch: Partial<Scene> = {}): Scene {
     right: '',
     author: '',
     say: '',
+    visualCue: '',
+    staging: [],
     mode: '',
     transition: '',
     hold: 0,
@@ -234,6 +262,11 @@ export function newScene(type: SceneType, patch: Partial<Scene> = {}): Scene {
 
 export function defaultProject(): Project {
   return {
+    storyMode: false,
+    description: '',
+    durationMinutes: 5,
+    language: 'English (US)',
+    characters: [],
     banner: 'WEEKEND PREDICTIONS',
     bannerStyle: 'tag',
     theme: 'whiteboard',
