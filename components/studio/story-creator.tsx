@@ -161,6 +161,7 @@ export function StoryCreator({
             savedScenes={project.scenes}
             draftScenes={draftScenes}
             assets={assets}
+            connection={connection}
             onImageChange={studio.setImage}
             onDraftChange={setDraftScenes}
             onDetailsChange={updateDetails}

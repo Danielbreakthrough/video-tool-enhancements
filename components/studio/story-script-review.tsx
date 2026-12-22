@@ -7,7 +7,7 @@ import { Field, FilePick, SelectField } from '@/components/studio/fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import type { Assets } from '@/lib/studio-api'
+import type { Assets, Connection } from '@/lib/studio-api'
 import { uid, type Project } from '@/lib/studio-types'
 import type { StoryDetails } from './story-project-details'
 
@@ -69,6 +69,7 @@ export function StoryScriptReview({
   savedScenes,
   draftScenes,
   assets,
+  connection,
   onImageChange,
   onDraftChange,
   onDetailsChange,
@@ -79,6 +80,7 @@ export function StoryScriptReview({
   savedScenes: Project['scenes']
   draftScenes: StoryDraftScene[]
   assets: Assets
+  connection: Connection
   onImageChange: (key: string, file: Blob | null) => void
   onDraftChange: (scenes: StoryDraftScene[]) => void
   onDetailsChange: (details: StoryDetails) => void
@@ -101,9 +103,12 @@ export function StoryScriptReview({
     setGenerating(true)
     setError('')
     try {
-      const response = await fetch('/api/generate-script', {
+      const response = await fetch(`${connection.url}/api/generate-script`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(connection.password ? { 'X-Password': connection.password } : {}),
+        },
         body: JSON.stringify({
           title: details.title,
           description: details.description,

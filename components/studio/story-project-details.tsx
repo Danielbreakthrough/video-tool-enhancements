@@ -86,7 +86,7 @@ export function StoryProjectDetails({
       </div>
 
       <div className="flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">Script drafting uses OpenRouter&apos;s openrouter/free model. Add OPENROUTER_API_KEY in project Vars to generate; manual writing works without a key.</p>
+        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">Script drafting runs on your Python render backend using OpenRouter&apos;s openrouter/free model. Configure OPENROUTER_API_KEY on that backend service; manual writing works without it.</p>
         <Button size="lg" onClick={onContinue} disabled={!value.title.trim() || !value.description.trim()}>Continue to script <span aria-hidden>→</span></Button>
       </div>
     </section>
